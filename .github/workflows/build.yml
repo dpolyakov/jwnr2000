@@ -1,0 +1,86 @@
+name: Build JWNR2000 firmware
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "configs/**"
+      - "device/**"
+      - "scripts/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * 5"
+
+env:
+  REPO_URL: https://github.com/rlx-router/lede-rtl8196c
+  REPO_BRANCH: realtek
+  FORCE_UNSAFE_CONFIGURE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      # LEDE 17.01-era buildroot is best matched by an older base image
+      image: ubuntu:20.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates file gawk git gettext libncurses-dev \
+            libssl-dev patch python python3 subversion unzip wget zlib1g-dev \
+            gcc-multilib ccache rsync xz-utils bison flex \
+            time
+          chmod -R u+rwX "$GITHUB_WORKSPACE"
+
+      - name: Clone OpenWrt sources
+        run: |
+          git clone -b "$REPO_BRANCH" "$REPO_URL" openwrt
+          cd openwrt
+          git config user.email "builder@example.invalid"
+          git config user.name "builder"
+
+      - name: Prepare JWNR2000 board support
+        run: bash scripts/prepare.sh openwrt
+
+      - name: Install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure firmware
+        working-directory: openwrt
+        run: |
+          cp -v ../configs/jwnr2000.config .config
+          make defconfig
+          if ! grep -q '^CONFIG_HAVE_DOT_CONFIG=y' .config; then
+            echo '=== defconfig did not produce a valid config. .config head: ==='
+            head -40 .config
+            exit 1
+          fi
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make download -j$(nproc)
+
+      - name: Build
+        working-directory: openwrt
+        run: make -j$(nproc) || make -j1 V=s
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifacts
+          find openwrt/bin/targets -type f \
+            \( -name "*factory*" -o -name "*sysupgrade*" -o -name "*.bin" -o -name "*.img" \) \
+            -exec cp {} artifacts/ \; || true
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: jwnr2000-firmware
+          path: artifacts/

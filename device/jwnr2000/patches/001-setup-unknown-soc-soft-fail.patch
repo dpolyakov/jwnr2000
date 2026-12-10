@@ -1,0 +1,18 @@
+--- a/target/linux/realtek/files/arch/mips/realtek/setup.c
++++ b/target/linux/realtek/files/arch/mips/realtek/setup.c
+@@ -74,7 +74,14 @@
+ 		break;
+ 
+ 	default:
+-		panic("Realtek: unknown SoC, id:0x%08x", chiprev);
++		/*
++		 * Unknown chip revision: do not panic. Assume 8196C-compatible
++		 * registers (RTL8196B looks close enough at this level) so a
++		 * new SoC can still boot far enough to show its real id on the
++		 * console. Verify the id and extend realtek_detect_soc_type().
++		 */
++		pr_warn("Realtek: unknown SoC, id:0x%08x, assuming 8196C-compatible\n", chiprev);
++		rtl_soc = RTL_SOC_8196C_REV_B;
+ 	}
+ 
+ 	sprintf(realtek_soc_type, "Realtek RTL%s", chip);
