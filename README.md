@@ -1,88 +1,146 @@
-# OpenWrt build for NETGEAR JWNR2000 (Realtek RTL8196B)
+# OpenWrt для NETGEAR JWNR2000-100RUS
 
-Каркас репозитория по мотивам [openlumi/openwrt]: обёртка над готовым
-деревом исходников + GitHub Actions, который собирает прошивку под конкретное
-устройство. Сборка идёт в облаке, у вас локально не требуется ничего, кроме
-GitHub-аккаунта.
+Репозиторий собирает прошивку для NETGEAR JWNR2000-100RUS (2012) в GitHub
+Actions. Используется форк [rlx-router/lede-rtl8196c](https://github.com/rlx-router/lede-rtl8196c),
+ветка `realtek`, таргет `realtek/lexra`, ядро 4.14 и buildroot эпохи LEDE 17.01.
 
-## Состояние дел (почему всё так сложно)
+По маркировке платы подтверждены SoC Realtek RTL8196C (RLX, 330–400 МГц),
+4 МиБ SPI-NOR Macronix MX25L3206E и 32 МиБ SDRAM Winbond W9825G6JH-6.
+Модель Wi-Fi пока не подтверждена. Таргет включает оба драйвера:
+`kmod-rtl8192se` и `kmod-rtl8192ce`. Конфигурация сборки минимальная, без LuCI.
 
-- Официального таргета OpenWrt под Realtek RTL819x **нет**: это Lexra-ядро
-  (не обычный MIPS), и в апстрим его так и не влили. Поддержка существует
-  только в community-деревьях.
-- Для RTL8196B/8196C рабочее дерево — форки от hackpascal:
-  `rlx-router/lede-rtl8196c` (ветка `realtek`, ядро 4.14) содержит Lexra-патчи
-  для binutils/gcc/musl/uClibc, драйвер SPI flash, ethernet (re865x), PCI
-  и генерацию образов в фирменном формате `cvimg` с сигнатурами
-  `cr6b`/`cr6c` — именно их проверяет загрузчик JWNR2000 / DIR-615 T3/T4.
-- Дефолтные пакеты этого таргета уже включают `kmod-rtl8192se` — открытый
-  драйвер Wi-Fi, а у JWNR2000 радио именно RTL8192SE (PCI).
-- Формат заголовка: прошивка начинается с сигнатуры вида `cr6b`
-  ("chip rev 8196B"), дальше адрес прожига. Смотрите
-  `target/linux/realtek/image/Makefile`.
+## Сборка прошивки
 
-## Что уже подготовлено
+Откройте **Actions → Build JWNR2000 firmware → Run workflow**. Сборка также
+запускается при изменении сборочных файлов в `main` или `master` и по расписанию.
+Готовые образы сохраняются в артефакте `jwnr2000-firmware`.
 
-- `device/jwnr2000/files/...` — машинный файл `mach-jwnr2000.c`, реестр
-  машин (`machtypes.h`), Kconfig/Makefile, профиль образа `Device/jwnr2000`
-  в `image/Makefile` (MTD-разметка и burn-адрес), обнаружение платы в
-  `base-files`.
-- `device/jwnr2000/patches/001-setup-unknown-soc-soft-fail.patch` — вместо
-  `panic()` при неизвестном chip id ядро продолжает загрузку с
-  8196C-совместимыми настройками и печатает реальный id в консоль. Это
-  осознанное решение: id 8196B нужно один раз подтвердить по UART-логу.
-- `.github/workflows/build.yml` — сборка в контейнере `ubuntu:20.04`
-  (старый buildroot плохо переносится на свежие дистрибутивы).
-- `configs/jwnr2000.config` — минимальный конфиг без LuCI: 4 МБ флеша.
+Параметры стока v2 заданы в профиле `Device/jwnr2000` в исходном
+[Makefile](device/jwnr2000/files/target/linux/realtek/image/Makefile).
+При подготовке платы `scripts/prepare.sh` копирует этот файл в дерево сборки.
 
-## Быстрый старт
+```make
+CVIMG_CPU_TYPE := new
+CVIMG_KERNEL_BURN_ADDR := 0x20000
+CVIMG_ROOTFS_BURN_ADDR := 0xD0000
+MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,704k@0x20000(kernel),-@0xD0000(rootfs)
+```
 
-1. Создайте репозиторий на GitHub (например, `jwnr2000-openwrt`) и
-   загрузите в него содержимое этого каркаса.
-2. Actions запустятся на push автоматически (или вручную: вкладка
-   Actions → Build JWNR2000 firmware → Run workflow).
-3. Первая сборка занимает 1.5–3 часа. Результат — артефакт
-   `jwnr2000-firmware` с файлом `openwrt-realtek-...jwnr2000-...factory.bin`.
+Адрес загрузки `CVIMG_LOADER_START_ADDR` наследуется из профиля по умолчанию
+и равен `0x80500000`. Перед выгрузкой артефакта CI проверяет, что
+`factory.bin` имеет сигнатуру `cr6c`, start `0x80500000` и burn
+`0x00020000`. Образ должен помещаться в диапазон `0x20000–0x400000`
+(3968 КиБ на весь файл). Фактическое положение rootfs в новом образе и
+загрузка на роутере требуют отдельного подтверждения.
 
-## Что обязательно проверить перед первой прошивкой
+## Стоковый образ и разметка flash
 
-Это главное. Всё ниже — параметры, которые у меня были только косвенно
-(bootlog DIR-615 T3/T4 — ближайшего родственника JWNR2000):
+У `JWNR2000v2_WNR1500-V1.0.0.11_1.0.1.img` первые 128 байт занимает
+текстовая шапка NETGEAR. Далее идёт payload с 16-байтным заголовком
+`cvimg`: сигнатура, start, burn и длина payload в big-endian.
+Значения сигнатуры и адресов совпадают с ожидаемыми для `factory.bin`.
+Стоковый rootfs начинается по смещению `128 + 0xB0000` от начала `.img`.
+Это big-endian SquashFS с magic `sqsh` и полями версии `2.0`.
 
-1. **Идентификатор SoC.** По UART (38400 8N1, 3.3 В) на первой загрузке
-   ядро напечатает `unknown SoC, id:0x…` — этот id нужно добавить в
-   `platform.h` (`SOC_ID_*`) и в `setup.c`. У 8196C он
-   `0x80000001/0x80000002`.
-2. **MTD-разметка.** Снимите дамп или посмотрите `cat /proc/mtd` под
-   stock-прошивкой (или из UART-лога). Offset раздела `kernel` должен
-   совпадать с `CVIMG_KERNEL_BURN_ADDR` в `Device/jwnr2000`.
-3. **Сигнатура прошивки.** `hexdump -C factory.bin | head -1` — первые
-   байты. Сверьте с сигнатурой stock-прошивки JWNR2000; если отличается,
-   передайте её в `CVIMG_CUSTOM_SIGNATURE`.
-4. **GPIO светодиодов и кнопки** — в `mach-jwnr2000.c` они не включены
-   намеренно, до подтверждения.
+| Раздел | Диапазон flash | Размер |
+| --- | --- | --- |
+| boot | `0x000000–0x010000` | 64 КиБ |
+| MAC/config | `0x010000–0x020000` | 64 КиБ |
+| kernel | `0x020000–0x0D0000` | 704 КиБ |
+| rootfs | `0x0D0000–0x400000` | 3264 КиБ |
 
-## Как прошивать
+MAC хранится в отдельном разделе flash. Для отката уже извлечён
+`stock_firmware/stock_jwnr2000v2_rollback.bin`, payload стока после первых
+128 байт с burn `0x20000`. Перед прошивкой сохраните полный дамп flash с
+загрузчиком и MAC/config. Для веб-обновления и восстановления подтвердите,
+какой контейнер принимает ваш роутер: переименование `factory.bin` в
+`.img` само по себе не добавляет шапку NETGEAR.
 
-- Веб-интерфейс stock-прошивки (обычно принимает файл с расширением
-  `.img` — просто переименуйте `factory.bin`).
-- Режим восстановления: зажать reset при подаче питания, открыть
-  `192.168.0.1` (IP компьютера — статический из сети `192.168.0.x`).
-- Запасной путь через UART: загрузчик Realtek умеет tftp-прошивку
-  (IP загрузчика и адрес задаются в его консоли).
-- Возврат на stock: заранее снимите полный дамп флеша (через UART/tftp),
-  тогда вернуть всё можно программатором или тем же recovery.
+## Поиск GPIO в стоковом rootfs
 
-## Риски
+Добавьте исходный `stock_firmware/JWNR2000v2_WNR1500-V1.0.0.11_1.0.1.img`
+в репозиторий и откройте **Actions → reverse-stock-rootfs → Run workflow**.
+Workflow также запускается при push изменений этого образа или
+[reverse-rootfs.yml](.github/workflows/reverse-rootfs.yml).
 
-- По данным WikiDevi у JWNR2000 v1 RAM 16 МБ (у некоторых ревизий 32 МБ) —
-  подтвердите по чипу на плате. От RAM зависит, что влезет в сборку.
-- 4 МБ флеша: LuCI не влезает, ставьте только базовый набор.
-- Это community-дерево 2017–2021 годов: никаких обновлений безопасности,
-  только базовая маршрутизация и Wi-Fi.
+Workflow извлекает rootfs, выводит `unsquashfs -s` и пробует распаковку
+системным `unsquashfs`. При ошибке он повторяет распаковку с помощью
+[sasquatch](https://github.com/devttys0/sasquatch). Если и этот инструмент
+не прочитает образ, понадобится распаковщик из подходящего Realtek SDK.
 
-## Полезные ссылки
+Артефакт `stock-rootfs-unpacked` содержит исходный `rootfs.squashfs` и
+логи. После успешной распаковки в него также входят архив
+`stock-rootfs-unpacked.tar.gz` и отчёт `gpio-recon.txt` с совпадениями в
+конфигурации и строках бинарников. Отчёт помогает искать GPIO индикаторов
+power, WLAN, WPS и LAN, а также кнопки reset. Светодиоды и кнопки в
+`mach-jwnr2000.c` пока отключены до подтверждения распиновки.
 
-- Обсуждение OpenWrt на RTL8196x: https://forum.openwrt.org/t/70975
-- Пакеты для rtl8196e (тоже полезно для ориентира): https://wrtrtl.github.io/
-- Обсуждение JWNR2000 на 4PDA: https://4pda.to/forum/index.php?showtopic=746484
+
+
+## GPIO-карта: LED и кнопки (реверс стоковой прошивки)
+
+Источники: распакованная rootfs стока `JWNR2000v2_WNR1500-V1.0.0.11_1.0.1.img`
+(squashfs big-endian, распакована sasquatch; артефакт `stock-rootfs-unpacked`
+из workflow `reverse-stock-rootfs`). Ключевые файлы: `etc/rc.d/wscd.conf`,
+`etc/rc.d/wlan.sh`, `etc/rc.d/resetbutton.sh`, `sbin/ledcontrol`, `etc/rc.d/rc`.
+
+### Светодиоды
+
+| GPIO | Назначение | Как управляется в стоке |
+|---|---|---|
+| 0 | WPS LED «end» (unconfig/config) | `wscd.conf: WPS_END_LED_unconfig_GPIO_number = 0` |
+| 1 | **WLAN LED** вкл/выкл | `wlan.sh`: `echo 1 > /proc/gpio` / `echo 0 > /proc/gpio` |
+| 2 | WPS LED «start» (мигает при WPS) | `wscd.conf: WPS_START_LED_GPIO_number = 2` |
+| 3 | WPS error / PBC overlapping | `wscd.conf: WPS_ERROR_LED_GPIO_number = 3` |
+| ?  | Power LED (green/test amber) | через `/proc/pw_led` — **драйверный** proc-интерфейс, не прямой GPIO |
+| ?  | WAN LED | в `ledcontrol` этой сборки не поддерживается (`monitor.sh`, закомментировано); вероятнее всего управляется драйвером свитча |
+
+Демоны пишут в `/proc/gpio` числом (`echo 2 > /proc/gpio`) и `E` для ошибки WPS.
+Мигалку WLAN делает сам Wi-Fi-драйвер: `iwpriv set_mib led_type=12`,
+`ledBlinkingFreq=7` (`set_hw_nvram.sh`, `wlan.sh`).
+
+`ledcontrol` (Delta Networks, «JWNR2000 LED Control Tool v1.0», 2007–2008):
+`-n power|wps -c amber|green -s on|off|blink`; `power` → `/proc/pw_led`,
+`wps` → `/proc/gpio`. После успешной загрузки `rc` делает
+`ledcontrol -n power -s on`; в busybox есть строки `-n test -c amber -s off`
+(классическая пара power/test на одном двухцветном диоде).
+
+### Кнопки
+
+| GPIO | Кнопка | Источник |
+|---|---|---|
+| 6 | Reset | `resetbutton.sh` запускает `/usr/sbin/resetbutton 6 5` (первый аргумент — GPIO, второй, вероятно, время удержания; сам бинарник в артефакте отсутствует). Согласуется с `state ar531xgpio6` в busybox (наследие Delta Networks) |
+
+### Сеть
+
+`rc`: `echo 4 > /proc/wan_port` — WAN-порт свитча = **порт 4**, LAN = 0–3.
+
+### План для OpenWrt (`mach-jwnr2000.c`)
+
+```c
+static struct gpio_led jwnr2000_leds[] __initconst = {
+    /* polarity (active_low) уточнить по bootlog/визуально */
+    { .name = "jwnr2000:green:wlan", .gpio = 1, .active_low = 0 },
+    { .name = "jwnr2000:green:wps",  .gpio = 2, .active_low = 0 },
+};
+
+static struct gpio_keys_button jwnr2000_buttons[] __initconst = {
+    {
+        .desc = "reset",
+        .code = KEY_RESTART,
+        .type = EV_KEY,
+        .gpio = 6,
+        .active_low = 1,
+    },
+};
+```
+
+Power LED в OpenWrt не регистрируем: он управляется драйверным
+`/proc/pw_led`, не голым GPIO.
+
+### Открытые вопросы
+
+- полярность LED (active_low) — проверить по bootlog или визуально;
+- GPIO светодиодов power/WAN — не найдены в rootfs, проверить по bootlog;
+- семантика второго аргумента `resetbutton` (5) — секунды удержания? В `wscd.conf` для WPS-кнопки `button_hold_time = 3`;
+- Wi-Fi-чип платы — RTL8192SE или RTL8192CE (оба драйвера уже в DEFAULT_PACKAGES дерева).

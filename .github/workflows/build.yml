@@ -124,6 +124,32 @@ jobs:
             openwrt/staging_dir/**/ccache
           key: ${{ runner.os }}-${{ runner.arch }}-ubuntu20-ccache-v1-${{ hashFiles('openwrt/.cache-inputs') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Verify JWNR2000 factory image
+        run: |
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+
+          images = sorted(Path("openwrt/bin/targets").rglob("*jwnr2000*factory.bin"))
+          if not images:
+              raise SystemExit("No JWNR2000 factory.bin was produced")
+          for image in images:
+              with image.open("rb") as stream:
+                  header = stream.read(16)
+              if len(header) != 16:
+                  raise SystemExit(f"{image}: truncated cvimg header")
+              signature, start, burn, length = struct.unpack(">4sIII", header)
+              size = image.stat().st_size
+              print(f"{image}: {signature!r}, start=0x{start:08x}, "
+                    f"burn=0x{burn:08x}, payload={length}, size={size}")
+              if (signature, start, burn) != (b"cr6c", 0x80500000, 0x20000):
+                  raise SystemExit(f"{image}: unexpected cvimg header")
+              if not 0 < length <= size - len(header):
+                  raise SystemExit(f"{image}: invalid cvimg payload length")
+              if burn + size > 0x400000:
+                  raise SystemExit(f"{image}: image exceeds 4 MiB flash")
+          PY
+
       - name: Collect artifacts
         run: |
           mkdir -p artifacts

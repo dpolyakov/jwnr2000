@@ -1,0 +1,92 @@
+name: reverse-stock-rootfs
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "stock_firmware/JWNR2000v2_WNR1500-V1.0.0.11_1.0.1.img"
+      - ".github/workflows/reverse-rootfs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            squashfs-tools python3 git ca-certificates wget build-essential \
+            binutils patch zlib1g-dev liblzo2-dev liblzma-dev
+
+      - name: Extract stock rootfs
+        run: |
+          mkdir -p artifacts
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+
+          stock = Path("stock_firmware/JWNR2000v2_WNR1500-V1.0.0.11_1.0.1.img").read_bytes()
+          offset = 128 + 0xB0000
+          rootfs = stock[offset:]
+          if len(rootfs) < 32 or rootfs[:4] != b"sqsh":
+              raise SystemExit(f"Expected big-endian squashfs at 0x{offset:x}")
+          major, minor = struct.unpack_from(">HH", rootfs, 28)
+          Path("artifacts/rootfs.squashfs").write_bytes(rootfs)
+          print(f"rootfs offset=0x{offset:x}, size={len(rootfs)}, version={major}.{minor}")
+          PY
+          unsquashfs -s artifacts/rootfs.squashfs 2>&1 | tee artifacts/squashfs-info.txt || true
+
+      - name: Unpack with fallback for vendor compression
+        run: |
+          if unsquashfs -d unpacked artifacts/rootfs.squashfs 2>&1 | tee artifacts/unsquashfs.log; then
+            exit 0
+          fi
+          rm -rf unpacked
+          git init sasquatch
+          git -C sasquatch fetch --depth 1 https://github.com/devttys0/sasquatch.git \
+            bd864a1b037bf57ca7d64a292a60ba0d6459611f
+          git -C sasquatch checkout --detach FETCH_HEAD
+          (cd sasquatch && bash build.sh) 2>&1 | tee artifacts/sasquatch-build.log
+          sasquatch -d unpacked artifacts/rootfs.squashfs 2>&1 | tee artifacts/sasquatch.log
+
+      - name: Find GPIO, LED and button references
+        run: |
+          pattern='gpio|led|button|reset|wps|hwconfig'
+          {
+            echo '=== Init and config files ==='
+            for dir in unpacked/etc unpacked/etc_ro; do
+              if [[ -d "$dir" && ! -L "$dir" ]]; then
+                find "$dir" -maxdepth 3 -type f
+                grep -rIniE "$pattern" "$dir" || true
+              fi
+            done
+            echo '=== Strings in binaries ==='
+            for dir in unpacked/sbin unpacked/bin unpacked/usr/sbin unpacked/usr/bin unpacked/lib/modules; do
+              if [[ -d "$dir" && ! -L "$dir" ]]; then
+                while IFS= read -r -d '' binary; do
+                  echo "--- $binary"
+                  strings -a -t x "$binary" | grep -iE "$pattern" || true
+                done < <(find "$dir" -type f -print0)
+              fi
+            done
+          } > artifacts/gpio-recon.txt
+          head -300 artifacts/gpio-recon.txt
+          tar -czf artifacts/stock-rootfs-unpacked.tar.gz -C unpacked .
+
+      - name: Upload rootfs and diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-rootfs-unpacked
+          path: artifacts/
+          if-no-files-found: error

@@ -132,15 +132,15 @@ TARGET_DEVICES += au-home-spot-cube
 define Device/jwnr2000
   DEVICE_TITLE := NETGEAR JWNR2000
   BOARDNAME := JWNR2000
-  CVIMG_CPU_TYPE := rtl8196b
-  # Offset of the "kernel" partition on JWNR2000 flash (see /proc/mtd of the
-  # stock firmware). Bootlog of a related DIR-615 T3/T4 device shows:
-  #   boot 0x00000-0x10000, MAC 0x10000-0x20000, config 0x20000-0x30000,
-  #   kernel 0x30000-0x150000, rootfs 0x150000-end
-  # VERIFY against your own unit before first flash.
-  CVIMG_KERNEL_BURN_ADDR := 0x30000
+  # JWNR2000v2 (RTL8196C): stock firmware V1.0.0.11_1.0.1 uses cvimg sig "cr6c"
+  # (CPU type "new"), kernel burned at 0x20000, rootfs at 0xD0000. Layout
+  # verified from the stock .img: boot 0x00000-0x10000, MAC/config
+  # 0x10000-0x20000, kernel 0x20000-0xD0000, rootfs 0xD0000-end of 4MB flash.
+  # CVIMG_CPU_TYPE is inherited from Device/Default ("new" -> "cr6c").
+  CVIMG_KERNEL_BURN_ADDR := 0x20000
+  CVIMG_ROOTFS_BURN_ADDR := 0xD0000
   CONSOLE = ttyS0,38400
-  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,64k(config)ro,1152k@0x30000(kernel),-@0x150000(rootfs)
+  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,704k@0x20000(kernel),-@0xD0000(rootfs)
 endef
 TARGET_DEVICES += jwnr2000
 
