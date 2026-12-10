@@ -16,6 +16,10 @@ env:
   REPO_URL: https://github.com/rlx-router/lede-rtl8196c
   REPO_BRANCH: realtek
   FORCE_UNSAFE_CONFIGURE: "1"
+  CCACHE_DIR: ${{ github.workspace }}/openwrt/.ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_COMPRESS: "1"
+  CCACHE_MAXSIZE: 1G
 
 jobs:
   build:
@@ -34,7 +38,7 @@ jobs:
             build-essential ca-certificates file gawk git gettext libncurses-dev \
             libssl-dev patch python python3 subversion unzip wget zlib1g-dev \
             gcc-multilib ccache rsync xz-utils bison flex \
-            time
+            time zstd
           chmod -R u+rwX "$GITHUB_WORKSPACE"
 
       - name: Clone OpenWrt sources
@@ -64,13 +68,61 @@ jobs:
             exit 1
           fi
 
+      - name: Record cache inputs
+        working-directory: openwrt
+        run: |
+          {
+            git rev-parse HEAD
+            ./scripts/feeds list -s
+            cat .config
+          } > .cache-inputs
+
+      - name: Restore downloaded sources
+        id: cache-dl
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: openwrt/dl
+          key: jwnr2000-dl-v1-${{ hashFiles('openwrt/.cache-inputs') }}
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/staging_dir/**/ccache
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu20-ccache-v1-${{ hashFiles('openwrt/.cache-inputs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ubuntu20-ccache-v1-${{ hashFiles('openwrt/.cache-inputs') }}-
+            ${{ runner.os }}-${{ runner.arch }}-ubuntu20-ccache-v1-
+
       - name: Download sources
         working-directory: openwrt
         run: make download -j$(nproc)
 
+      - name: Save downloaded sources
+        if: steps.cache-dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: openwrt/dl
+          key: jwnr2000-dl-v1-${{ hashFiles('openwrt/.cache-inputs') }}
+
       - name: Build
+        id: build
         working-directory: openwrt
         run: make -j$(nproc) || make -j1 V=s
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/staging_dir/**/ccache
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu20-ccache-v1-${{ hashFiles('openwrt/.cache-inputs') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Collect artifacts
         run: |
