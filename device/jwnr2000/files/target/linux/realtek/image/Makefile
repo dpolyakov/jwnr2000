@@ -132,16 +132,17 @@ TARGET_DEVICES += au-home-spot-cube
 define Device/jwnr2000
   DEVICE_TITLE := NETGEAR JWNR2000
   BOARDNAME := JWNR2000
-  # JWNR2000v2 (RTL8196C): stock firmware V1.0.0.11_1.0.1 uses cvimg sig "cr6c"
-  # (CPU type "new"), kernel burned at 0x20000, rootfs at 0xD0000. Layout
-  # verified from the stock .img: boot 0x00000-0x10000, MAC/config
-  # 0x10000-0x20000, kernel 0x20000-0xD0000, rootfs 0xD0000-end of 4MB flash.
-  # CVIMG_CPU_TYPE is inherited from Device/Default ("new" -> "cr6c").
+  # JWNR2000v2 (RTL8196C): stock V1.0.0.11_1.0.1 layout is boot/MAC/kernel/
+  # rootfs, but kernel 4.14 is ~1.4MB vs 704k stock, so we pad the kernel
+  # part to 1472k and put rootfs at the next 64k-aligned address (0x1A0000).
   CVIMG_KERNEL_BURN_ADDR := 0x20000
   CVIMG_ROOTFS_BURN_ADDR := 0xD0000
   CONSOLE = ttyS0,38400
-  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,704k@0x20000(kernel),-@0xD0000(rootfs)
+  IMAGE/factory.bin = append-kernel | append-fake-rootfs | pad-to 1472k | append-rootfs | cvimg-fw | cvimg-pad-rootfs
+  IMAGE/sysupgrade.bin = append-kernel | append-fake-rootfs | pad-to 1472k | append-rootfs | cvimg-fw | pad-rootfs
+  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,1472k@0x20000(kernel),-@0x1A0000(rootfs)
 endef
+
 TARGET_DEVICES += jwnr2000
 
 $(eval $(call BuildImage))
