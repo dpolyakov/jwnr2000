@@ -134,13 +134,13 @@ define Device/jwnr2000
   BOARDNAME := JWNR2000
   # JWNR2000v2 (RTL8196C): stock V1.0.0.11_1.0.1 layout is boot/MAC/kernel/
   # rootfs, but kernel 4.14 is ~1.4MB vs 704k stock, so we pad the kernel
-  # part to 1472k and put rootfs at the next 64k-aligned address (0x1A0000).
+  # part to 1472k and put rootfs at the next 64k-aligned address (0x190000).
   CVIMG_KERNEL_BURN_ADDR := 0x20000
   CVIMG_ROOTFS_BURN_ADDR := 0xD0000
   CONSOLE = ttyS0,38400
   IMAGE/factory.bin = append-kernel | append-fake-rootfs | pad-to 1472k | append-rootfs | cvimg-fw | cvimg-pad-rootfs
   IMAGE/sysupgrade.bin = append-kernel | append-fake-rootfs | pad-to 1472k | append-rootfs | cvimg-fw | pad-rootfs
-  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,1472k@0x20000(kernel),-@0x1A0000(rootfs)
+  MTDPARTS := spi0.0:64k(boot)ro,64k(MAC)ro,1472k@0x20000(kernel),-@0x190000(rootfs)
 endef
 
 TARGET_DEVICES += jwnr2000
